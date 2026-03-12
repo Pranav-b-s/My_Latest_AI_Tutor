@@ -2,6 +2,7 @@ import type { Metadata } from 'next';
 import { Inter } from 'next/font/google';
 import './globals.css';
 import { AuthProvider } from '../lib/auth';
+import DailyCheckIn from '../components/layout/DailyCheckIn';
 
 const inter = Inter({ subsets: ['latin'], variable: '--font-inter' });
 
@@ -19,6 +20,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
       <body className="bg-surface-950 text-white antialiased">
         <AuthProvider>
           {children}
+         
         </AuthProvider>
       </body>
     </html>

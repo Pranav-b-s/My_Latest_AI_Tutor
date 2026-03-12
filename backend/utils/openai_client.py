@@ -4,13 +4,14 @@ import os
 OPENROUTER_API_KEY = os.getenv('OPENROUTER_API_KEY')
 OPENROUTER_URL = 'https://openrouter.ai/api/v1/chat/completions'
 
-# Try these models in order until one works
 FREE_MODELS = [
-    'google/gemma-3-4b-it:free',
-    'meta-llama/llama-3.2-3b-instruct:free',
-    'deepseek/deepseek-r1:free',
-    'microsoft/phi-3-mini-128k-instruct:free',
-    'qwen/qwen-2.5-7b-instruct:free',
+    'mistralai/mistral-small-3.1-24b-instruct:free',
+    'meta-llama/llama-3.3-70b-instruct:free',
+    'nvidia/nemotron-3-super-120b-a12b:free',
+    'stepfun/step-3.5-flash:free',
+    'arcee-ai/trinity-large-preview:free',
+    'nvidia/nemotron-3-nano-30b-a3b:free',
+    'google/gemma-3-12b-it:free',
 ]
 
 def chat_completion(messages: list, stream: bool = False) -> requests.Response:
@@ -38,21 +39,21 @@ def chat_completion(messages: list, stream: bool = False) -> requests.Response:
         last_response = response
 
         if stream:
-            return response  # can't retry streams easily
+            return response
 
         result = response.json()
         if response.status_code == 200 and 'choices' in result:
             print(f"✅ Using model: {model}")
             return response
 
+        error_code = result.get('error', {}).get('code')
         error_msg = result.get('error', {}).get('message', '')
-        print(f"❌ Model {model} failed: {error_msg}")
+        print(f"❌ Model {model} failed ({error_code}): {error_msg[:80]}")
 
-        # Only retry on rate limit or provider errors
-        if result.get('error', {}).get('code') not in [429, 503, 404]:
+        if error_code not in [429, 503, 404]:
             break
 
-    return last_response  # return last response even if failed
+    return last_response
 
 TUTOR_SYSTEM_PROMPT = """You are an expert AI tutor with deep knowledge across all academic and technical subjects.
 Your role is to explain concepts clearly, break down complex topics, provide examples, and adapt to the student's level.

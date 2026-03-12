@@ -134,7 +134,7 @@ export const roadmapApi = {
     apiFetch<{ messages: any[] }>(`/api/roadmap/${id}/chat`),
 
   sendChat: (id: string, message: string) =>
-    apiFetch<{ message: string }>(`/api/roadmap/${id}/chat`, {
+    apiFetch<{ message: string; updated_tasks: any[]; difficulty?: string }>(`/api/roadmap/${id}/chat`, {
       method: 'POST',
       body: JSON.stringify({ message }),
     }),

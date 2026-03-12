@@ -57,21 +57,52 @@ def generate_roadmap():
 
     supabase = get_supabase()
 
-    # Merge system prompt into user message (Gemma doesn't support system role)
-    full_prompt = f"""{ROADMAP_SYSTEM_PROMPT}
+    # Fetch user's past roadmaps for personalization
+    past_roadmaps = (supabase.table('roadmaps')
+                     .select('goal, difficulty_level, status, progress_percent, time_limit_days')
+                     .eq('user_id', g.user_id)
+                     .order('created_at', desc=True)
+                     .limit(5)
+                     .execute())
 
-Create a detailed study roadmap for:
+    # Fetch completion stats per past roadmap
+    past_context = ''
+    if past_roadmaps.data:
+        past_context = '\n\nUser Learning History (use this to personalize):\n'
+        for r in past_roadmaps.data:
+            past_context += f"- Goal: {r['goal']} | Difficulty: {r['difficulty_level']} | Progress: {r['progress_percent']}% | Status: {r['status']} | Duration: {r['time_limit_days']} days\n"
+
+        # Analyze patterns
+        completed = [r for r in past_roadmaps.data if r['status'] == 'completed']
+        avg_progress = sum(r['progress_percent'] for r in past_roadmaps.data) / len(past_roadmaps.data)
+        past_context += f"\nUser stats: {len(completed)}/{len(past_roadmaps.data)} roadmaps completed, average progress: {avg_progress:.0f}%"
+
+        if avg_progress < 40:
+            past_context += "\nNote: User tends to fall behind — create shorter, more achievable tasks with frequent milestones."
+        elif avg_progress > 80:
+            past_context += "\nNote: User is highly consistent — can handle challenging tasks and aggressive timelines."
+        else:
+            past_context += "\nNote: User has moderate consistency — balance challenge with achievability."
+
+    full_prompt = f"""{ROADMAP_SYSTEM_PROMPT}
+{past_context}
+
+Create a personalized study roadmap for:
 Goal: {goal}
 Time available: {time_limit_days} days ({time_limit_days // 7} weeks)
 Difficulty level: {difficulty}
 
-Generate a comprehensive, week-by-week learning plan with specific tasks, estimated hours, and resources.
+Use the user's learning history above to:
+1. Adjust task complexity based on their completion patterns
+2. Set realistic estimated hours based on their pace
+3. Prioritize topics that complement their past learning
+4. Create milestone checkpoints if they tend to fall behind
+
+Generate a comprehensive, week-by-week learning plan.
 Respond with ONLY valid JSON, no markdown, no backticks."""
 
     try:
-        response = chat_completion([
-            {'role': 'user', 'content': full_prompt}
-        ])
+        response = chat_completion([{'role': 'user', 'content': full_prompt}])
         result = response.json()
         print("OpenRouter response:", result)
 
@@ -79,8 +110,6 @@ Respond with ONLY valid JSON, no markdown, no backticks."""
             return jsonify({'error': result['error']['message']}), 500
 
         raw = result['choices'][0]['message']['content'].strip()
-
-        # Strip markdown code blocks if present
         if raw.startswith('```'):
             raw = raw.split('```')[1]
             if raw.startswith('json'):
@@ -91,7 +120,6 @@ Respond with ONLY valid JSON, no markdown, no backticks."""
         print("OpenRouter error:", str(e))
         return jsonify({'error': f'AI generation failed: {str(e)}'}), 500
 
-    # Save roadmap
     roadmap_result = supabase.table('roadmaps').insert({
         'user_id': g.user_id,
         'goal': goal,
@@ -103,7 +131,6 @@ Respond with ONLY valid JSON, no markdown, no backticks."""
 
     roadmap_id = roadmap_result.data[0]['id']
 
-    # Save tasks with computed deadlines
     start_date = datetime.utcnow()
     tasks_to_insert = []
     for task in ai_data.get('tasks', []):
@@ -128,7 +155,7 @@ Respond with ONLY valid JSON, no markdown, no backticks."""
     supabase.table('roadmap_chat').insert({
         'roadmap_id': roadmap_id,
         'role': 'assistant',
-        'content': f"I've created your personalized roadmap for **{goal}**! It's structured over {time_limit_days} days with {len(tasks_to_insert)} tasks. Feel free to ask me to adjust the difficulty, timeline, or focus areas.",
+        'content': f"I've created your personalized roadmap for {goal}! It's structured over {time_limit_days} days with {len(tasks_to_insert)} tasks. This roadmap has been tailored based on your learning history.",
     }).execute()
 
     return jsonify({
@@ -178,7 +205,7 @@ def roadmap_chat(roadmap_id):
         return jsonify({'error': 'Roadmap not found'}), 404
 
     tasks = (supabase.table('roadmap_tasks')
-             .select('task_title, status, week_number, priority')
+             .select('*')
              .eq('roadmap_id', roadmap_id)
              .order('week_number')
              .execute())
@@ -189,10 +216,17 @@ def roadmap_chat(roadmap_id):
         'content': user_message,
     }).execute()
 
-    tasks_summary = '\n'.join([
-        f"Week {t['week_number']}: {t['task_title']} [{t['status']}]"
-        for t in (tasks.data or [])
-    ])
+    tasks_json = json.dumps([{
+        'id': t['id'],
+        'task_title': t['task_title'],
+        'description': t.get('description', ''),
+        'week_number': t['week_number'],
+        'estimated_hours': t.get('estimated_hours', 2),
+        'priority': t.get('priority', 'medium'),
+        'resources': t.get('resources', []),
+        'order_index': t.get('order_index', 0),
+        'status': t['status'],
+    } for t in (tasks.data or [])])
 
     history = (supabase.table('roadmap_chat')
                .select('role, content')
@@ -201,24 +235,44 @@ def roadmap_chat(roadmap_id):
                .limit(10)
                .execute())
 
-    # Build context prompt merged into user message (no system role)
     context_prompt = f"""You are an adaptive learning coach helping a student modify their study roadmap.
 
-Current Roadmap Context:
+Current Roadmap:
 - Goal: {roadmap.data['goal']}
 - Duration: {roadmap.data['time_limit_days']} days
 - Progress: {roadmap.data['progress_percent']}%
-- Status: {roadmap.data['status']}
+- Current difficulty: {roadmap.data['difficulty_level']}
 
-Current Tasks:
-{tasks_summary}
+Current Tasks (JSON):
+{tasks_json}
 
-Help the student adjust their roadmap, answer questions about their learning plan, suggest modifications,
-or provide motivation. If they want structural changes, describe what you'd change clearly.
+Student request: {user_message}
 
-Student: {user_message}"""
+Respond with ONLY valid JSON (no markdown, no backticks) in this exact structure:
+{{
+  "message": "Your friendly plain text response. No asterisks, no markdown.",
+  "difficulty": "beginner or intermediate or advanced - only include if changing difficulty",
+  "updated_tasks": [
+    {{
+      "id": "existing-task-id-if-modifying",
+      "task_title": "Task name",
+      "description": "What to study",
+      "week_number": 1,
+      "estimated_hours": 2.5,
+      "priority": "high",
+      "resources": ["resource1"],
+      "order_index": 1
+    }}
+  ]
+}}
 
-    # Build messages history (no system role)
+Rules:
+- message must be plain text only, no asterisks or markdown symbols
+- updated_tasks must contain the FULL updated task list with all modifications applied
+- If difficulty changes, adjust tasks to match that difficulty level
+- Keep id field for existing tasks, omit id for brand new tasks
+- If no changes needed, return tasks unchanged"""
+
     messages = []
     for msg in reversed(history.data or []):
         messages.append({
@@ -226,7 +280,6 @@ Student: {user_message}"""
             'content': msg['content']
         })
 
-    # Replace last user message with context-enriched version
     if messages and messages[-1]['role'] == 'user':
         messages[-1]['content'] = context_prompt
     else:
@@ -240,15 +293,63 @@ Student: {user_message}"""
         if 'error' in result:
             return jsonify({'error': result['error']['message']}), 500
 
-        ai_reply = result['choices'][0]['message']['content']
+        raw = result['choices'][0]['message']['content'].strip()
+        if raw.startswith('```'):
+            raw = raw.split('```')[1]
+            if raw.startswith('json'):
+                raw = raw[4:]
+        ai_data = json.loads(raw.strip())
+
+        ai_message = ai_data.get('message', 'Done!')
+        updated_tasks = ai_data.get('updated_tasks', [])
+        new_difficulty = ai_data.get('difficulty')
+
+        # Update difficulty in DB if AI changed it
+        if new_difficulty in ('beginner', 'intermediate', 'advanced'):
+            supabase.table('roadmaps').update(
+                {'difficulty_level': new_difficulty}
+            ).eq('id', roadmap_id).execute()
+            print(f"Difficulty updated to: {new_difficulty}")
+
+        # Apply task updates to DB
+        if updated_tasks:
+            for task in updated_tasks:
+                task_id = task.get('id')
+                task_payload = {
+                    'task_title': task.get('task_title', 'Task'),
+                    'description': task.get('description', ''),
+                    'week_number': task.get('week_number', 1),
+                    'estimated_hours': task.get('estimated_hours', 2),
+                    'priority': task.get('priority', 'medium'),
+                    'resources': task.get('resources', []),
+                    'order_index': task.get('order_index', 0),
+                }
+                if task_id:
+                    supabase.table('roadmap_tasks').update(task_payload).eq('id', task_id).execute()
+                else:
+                    task_payload['roadmap_id'] = roadmap_id
+                    task_payload['status'] = 'pending'
+                    supabase.table('roadmap_tasks').insert(task_payload).execute()
+
     except Exception as e:
-        print("OpenRouter error:", str(e))
+        print("OpenRouter/parse error:", str(e))
         return jsonify({'error': f'AI error: {str(e)}'}), 500
 
     supabase.table('roadmap_chat').insert({
         'roadmap_id': roadmap_id,
         'role': 'assistant',
-        'content': ai_reply,
+        'content': ai_message,
     }).execute()
 
-    return jsonify({'message': ai_reply})
+    fresh_tasks = (supabase.table('roadmap_tasks')
+                   .select('*')
+                   .eq('roadmap_id', roadmap_id)
+                   .order('week_number')
+                   .order('order_index')
+                   .execute())
+
+    return jsonify({
+        'message': ai_message,
+        'updated_tasks': fresh_tasks.data or [],
+        'difficulty': new_difficulty or roadmap.data['difficulty_level']
+    })
