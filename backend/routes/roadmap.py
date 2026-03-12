@@ -4,12 +4,10 @@ from datetime import datetime, timedelta
 
 from utils.supabase_client import get_supabase
 from utils.auth_middleware import require_auth
-from utils.openai_client import get_model, ROADMAP_SYSTEM_PROMPT
+from utils.openai_client import chat_completion, ROADMAP_SYSTEM_PROMPT
 
 roadmap_bp = Blueprint('roadmap', __name__)
 
-
-# ── Roadmaps CRUD ─────────────────────────────────────────────
 
 @roadmap_bp.get('/')
 @require_auth
@@ -59,7 +57,8 @@ def generate_roadmap():
 
     supabase = get_supabase()
 
-    user_prompt = f"""{ROADMAP_SYSTEM_PROMPT}
+    # Merge system prompt into user message (Gemma doesn't support system role)
+    full_prompt = f"""{ROADMAP_SYSTEM_PROMPT}
 
 Create a detailed study roadmap for:
 Goal: {goal}
@@ -70,17 +69,26 @@ Generate a comprehensive, week-by-week learning plan with specific tasks, estima
 Respond with ONLY valid JSON, no markdown, no backticks."""
 
     try:
-        model = get_model()
-        response = model.generate_content(user_prompt)
-        raw = response.text.strip()
+        response = chat_completion([
+            {'role': 'user', 'content': full_prompt}
+        ])
+        result = response.json()
+        print("OpenRouter response:", result)
+
+        if 'error' in result:
+            return jsonify({'error': result['error']['message']}), 500
+
+        raw = result['choices'][0]['message']['content'].strip()
+
         # Strip markdown code blocks if present
         if raw.startswith('```'):
             raw = raw.split('```')[1]
             if raw.startswith('json'):
                 raw = raw[4:]
         ai_data = json.loads(raw.strip())
+
     except Exception as e:
-        print("Gemini error:", str(e))
+        print("OpenRouter error:", str(e))
         return jsonify({'error': f'AI generation failed: {str(e)}'}), 500
 
     # Save roadmap
@@ -117,7 +125,6 @@ Respond with ONLY valid JSON, no markdown, no backticks."""
     if tasks_to_insert:
         supabase.table('roadmap_tasks').insert(tasks_to_insert).execute()
 
-    # Save initial AI message in roadmap chat
     supabase.table('roadmap_chat').insert({
         'roadmap_id': roadmap_id,
         'role': 'assistant',
@@ -138,8 +145,6 @@ def delete_roadmap(roadmap_id):
     supabase.table('roadmaps').delete().eq('id', roadmap_id).eq('user_id', g.user_id).execute()
     return jsonify({'message': 'Roadmap deleted'})
 
-
-# ── Roadmap Chat ──────────────────────────────────────────────
 
 @roadmap_bp.get('/<roadmap_id>/chat')
 @require_auth
@@ -178,7 +183,6 @@ def roadmap_chat(roadmap_id):
              .order('week_number')
              .execute())
 
-    # Save user message
     supabase.table('roadmap_chat').insert({
         'roadmap_id': roadmap_id,
         'role': 'user',
@@ -190,7 +194,6 @@ def roadmap_chat(roadmap_id):
         for t in (tasks.data or [])
     ])
 
-    # Get chat history for context
     history = (supabase.table('roadmap_chat')
                .select('role, content')
                .eq('roadmap_id', roadmap_id)
@@ -198,15 +201,8 @@ def roadmap_chat(roadmap_id):
                .limit(10)
                .execute())
 
-    # Build conversation history for Gemini
-    gemini_history = []
-    for msg in reversed(history.data or []):
-        gemini_history.append({
-            'role': 'user' if msg['role'] == 'user' else 'model',
-            'parts': [msg['content']]
-        })
-
-    system_prompt = f"""You are an adaptive learning coach helping a student modify their study roadmap.
+    # Build context prompt merged into user message (no system role)
+    context_prompt = f"""You are an adaptive learning coach helping a student modify their study roadmap.
 
 Current Roadmap Context:
 - Goal: {roadmap.data['goal']}
@@ -218,15 +214,35 @@ Current Tasks:
 {tasks_summary}
 
 Help the student adjust their roadmap, answer questions about their learning plan, suggest modifications,
-or provide motivation. If they want structural changes, describe what you'd change clearly."""
+or provide motivation. If they want structural changes, describe what you'd change clearly.
+
+Student: {user_message}"""
+
+    # Build messages history (no system role)
+    messages = []
+    for msg in reversed(history.data or []):
+        messages.append({
+            'role': 'assistant' if msg['role'] == 'assistant' else 'user',
+            'content': msg['content']
+        })
+
+    # Replace last user message with context-enriched version
+    if messages and messages[-1]['role'] == 'user':
+        messages[-1]['content'] = context_prompt
+    else:
+        messages.append({'role': 'user', 'content': context_prompt})
 
     try:
-        model = get_model()
-        chat = model.start_chat(history=gemini_history)
-        response = chat.send_message(f"{system_prompt}\n\nStudent: {user_message}")
-        ai_reply = response.text
+        response = chat_completion(messages)
+        result = response.json()
+        print("OpenRouter chat response:", result)
+
+        if 'error' in result:
+            return jsonify({'error': result['error']['message']}), 500
+
+        ai_reply = result['choices'][0]['message']['content']
     except Exception as e:
-        print("Gemini error:", str(e))
+        print("OpenRouter error:", str(e))
         return jsonify({'error': f'AI error: {str(e)}'}), 500
 
     supabase.table('roadmap_chat').insert({

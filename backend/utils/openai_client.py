@@ -1,10 +1,29 @@
-import google.generativeai as genai
+import requests
 import os
 
-genai.configure(api_key=os.getenv('GEMINI_API_KEY'))
+OPENROUTER_API_KEY = os.getenv('OPENROUTER_API_KEY')
+OPENROUTER_MODEL = os.getenv('OPENROUTER_MODEL', 'mistralai/mistral-7b-instruct:free')
+OPENROUTER_URL = 'https://openrouter.ai/api/v1/chat/completions'
 
-def get_model():
-    return genai.GenerativeModel('gemini-1.5-flash-latest')
+def chat_completion(messages: list, stream: bool = False) -> requests.Response:
+    headers = {
+        'Authorization': f'Bearer {OPENROUTER_API_KEY}',
+        'Content-Type': 'application/json',
+        'HTTP-Referer': 'http://localhost:3000',
+        'X-Title': 'AI Tutor',
+    }
+    payload = {
+        'model': OPENROUTER_MODEL,
+        'messages': messages,
+        'stream': stream,
+    }
+    return requests.post(
+        OPENROUTER_URL,
+        headers=headers,
+        json=payload,
+        stream=stream,
+        timeout=60
+    )
 
 TUTOR_SYSTEM_PROMPT = """You are an expert AI tutor with deep knowledge across all academic and technical subjects.
 Your role is to explain concepts clearly, break down complex topics, provide examples, and adapt to the student's level.

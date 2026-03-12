@@ -1,8 +1,8 @@
 'use client';
 import { useEffect, useRef, useState } from 'react';
 import { useParams, useRouter } from 'next/navigation';
-import AuthGuard from '@/components/layout/AuthGuard';
-import { roadmapApi } from '@/lib/api';
+import AuthGuard from '../../../../components/layout/AuthGuard';
+import { roadmapApi } from '../../../../lib/api';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import Link from 'next/link';

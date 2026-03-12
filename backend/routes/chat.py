@@ -2,7 +2,7 @@ from flask import Blueprint, request, jsonify, g, Response, stream_with_context
 import json
 from utils.supabase_client import get_supabase
 from utils.auth_middleware import require_auth
-from utils.openai_client import get_model, TUTOR_SYSTEM_PROMPT
+from utils.openai_client import chat_completion, TUTOR_SYSTEM_PROMPT
 
 chat_bp = Blueprint('chat', __name__)
 
@@ -62,29 +62,31 @@ def send_message(session_id):
 
     supabase.table('chat_messages').insert({'session_id': session_id, 'role': 'user', 'content': user_message}).execute()
 
-    # Get chat history
     history = supabase.table('chat_messages').select('role, content').eq('session_id', session_id).order('created_at', desc=True).limit(20).execute()
 
-    # Build conversation history for Gemini
-    gemini_history = []
-    for msg in reversed(history.data[1:]):  # skip the message we just inserted
-        gemini_history.append({
-            'role': 'user' if msg['role'] == 'user' else 'model',
-            'parts': [msg['content']]
-        })
+    messages = [{'role': 'system', 'content': TUTOR_SYSTEM_PROMPT}]
+    for msg in reversed(history.data):
+        messages.append({'role': 'assistant' if msg['role'] == 'assistant' else 'user', 'content': msg['content']})
 
     def generate():
         full_response = ''
         try:
-            model = get_model()
-            chat = model.start_chat(history=gemini_history)
-            prompt = f"{TUTOR_SYSTEM_PROMPT}\n\nStudent: {user_message}"
-            response = chat.send_message(prompt, stream=True)
-
-            for chunk in response:
-                if chunk.text:
-                    full_response += chunk.text
-                    yield f"data: {json.dumps({'delta': chunk.text})}\n\n"
+            response = chat_completion(messages, stream=True)
+            for line in response.iter_lines():
+                if line:
+                    line = line.decode('utf-8')
+                    if line.startswith('data: '):
+                        line = line[6:]
+                    if line == '[DONE]':
+                        break
+                    try:
+                        chunk = json.loads(line)
+                        delta = chunk['choices'][0]['delta'].get('content', '')
+                        if delta:
+                            full_response += delta
+                            yield f"data: {json.dumps({'delta': delta})}\n\n"
+                    except:
+                        continue
 
             supabase.table('chat_messages').insert({
                 'session_id': session_id,
@@ -97,7 +99,7 @@ def send_message(session_id):
 
             yield f"data: {json.dumps({'done': True})}\n\n"
         except Exception as e:
-            print("Gemini error:", str(e))
+            print("OpenRouter error:", str(e))
             yield f"data: {json.dumps({'error': str(e)})}\n\n"
 
     return Response(stream_with_context(generate()), mimetype='text/event-stream',

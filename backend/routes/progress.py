@@ -3,7 +3,7 @@ import json
 
 from utils.supabase_client import get_supabase
 from utils.auth_middleware import require_auth
-from utils.openai_client import get_model
+from utils.openai_client import chat_completion
 
 progress_bp = Blueprint('progress', __name__)
 
@@ -155,21 +155,20 @@ Respond with ONLY valid JSON (no markdown, no backticks) in this exact structure
 }}"""
 
     try:
-        model = get_model()
-        response = model.generate_content(prompt)
-        raw = response.text.strip()
+        response = chat_completion([{'role': 'user', 'content': prompt}])
+        result = response.json()
+        print("OpenRouter suggest response:", result)
 
-        # Strip markdown code blocks if present
+        raw = result['choices'][0]['message']['content'].strip()
+
         if raw.startswith('```'):
             raw = raw.split('```')[1]
             if raw.startswith('json'):
                 raw = raw[4:]
-        raw = raw.strip()
+        ai_data = json.loads(raw.strip())
 
-        ai_data = json.loads(raw)
-        print("Gemini suggestion success")
     except Exception as e:
-        print("Gemini error:", str(e))
+        print("OpenRouter error:", str(e))
         return jsonify({'error': f'AI error: {str(e)}'}), 500
 
     return jsonify({

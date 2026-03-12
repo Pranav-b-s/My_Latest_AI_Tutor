@@ -25,6 +25,7 @@ export default function ChatSessionPage() {
       .then(({ session, messages }) => {
         setSessionTitle(session.title);
         setMessages(messages);
+        console.log('[Chat] Session loaded:', session.title, '| Messages:', messages.length);
       })
       .catch(() => router.replace('/chat'))
       .finally(() => setLoading(false));
@@ -42,6 +43,8 @@ export default function ChatSessionPage() {
     setStreaming(true);
     setStreamingText('');
 
+    console.log('[Chat] User:', text);
+
     const userMsg: ChatMessage = {
       id: Date.now().toString(),
       session_id: sessionId,
@@ -58,8 +61,10 @@ export default function ChatSessionPage() {
       (delta) => {
         accumulated += delta;
         setStreamingText(accumulated);
+        process.stdout?.write?.(delta); // terminal output if available
       },
       () => {
+        console.log('\n[Chat] AI response complete:\n', accumulated);
         const aiMsg: ChatMessage = {
           id: (Date.now() + 1).toString(),
           session_id: sessionId,
@@ -72,7 +77,7 @@ export default function ChatSessionPage() {
         setStreaming(false);
       },
       (err) => {
-        console.error(err);
+        console.error('[Chat] Error:', err);
         setStreaming(false);
         setStreamingText('');
       }
@@ -138,8 +143,13 @@ export default function ChatSessionPage() {
                   <div className="flex-1 max-w-[80%]">
                     <div className="bg-surface-900 border border-white/[0.07] rounded-2xl rounded-tl-sm px-4 py-3">
                       {streamingText ? (
-                        <div className="prose-ai">
-                          <ReactMarkdown remarkPlugins={[remarkGfm]}>{streamingText}</ReactMarkdown>
+                        <div className="text-white text-sm leading-relaxed">
+                          <ReactMarkdown
+                            remarkPlugins={[remarkGfm]}
+                            components={markdownComponents}
+                          >
+                            {streamingText}
+                          </ReactMarkdown>
                         </div>
                       ) : (
                         <div className="flex gap-1 py-1">
@@ -191,6 +201,25 @@ export default function ChatSessionPage() {
   );
 }
 
+// ── Markdown components with white text ──────────────────────
+const markdownComponents = {
+  p: ({ children }: any) => <p className="text-white text-sm leading-relaxed mb-2 last:mb-0">{children}</p>,
+  h1: ({ children }: any) => <h1 className="text-white font-bold text-lg mb-2 mt-3">{children}</h1>,
+  h2: ({ children }: any) => <h2 className="text-white font-bold text-base mb-2 mt-3">{children}</h2>,
+  h3: ({ children }: any) => <h3 className="text-white font-semibold text-sm mb-1 mt-2">{children}</h3>,
+  ul: ({ children }: any) => <ul className="text-white text-sm list-disc list-inside mb-2 space-y-1">{children}</ul>,
+  ol: ({ children }: any) => <ol className="text-white text-sm list-decimal list-inside mb-2 space-y-1">{children}</ol>,
+  li: ({ children }: any) => <li className="text-white/90 text-sm">{children}</li>,
+  strong: ({ children }: any) => <strong className="text-white font-semibold">{children}</strong>,
+  em: ({ children }: any) => <em className="text-white/80 italic">{children}</em>,
+  code: ({ inline, children }: any) =>
+    inline
+      ? <code className="text-brand-300 bg-brand-500/10 px-1.5 py-0.5 rounded text-xs font-mono">{children}</code>
+      : <pre className="bg-black/40 border border-white/10 rounded-xl p-3 overflow-x-auto my-2"><code className="text-green-300 text-xs font-mono">{children}</code></pre>,
+  blockquote: ({ children }: any) => <blockquote className="border-l-2 border-brand-500/50 pl-3 text-white/70 italic my-2">{children}</blockquote>,
+  a: ({ href, children }: any) => <a href={href} target="_blank" rel="noopener noreferrer" className="text-brand-400 underline hover:text-brand-300">{children}</a>,
+};
+
 function MessageBubble({ message }: { message: ChatMessage }) {
   const isUser = message.role === 'user';
   return (
@@ -201,14 +230,19 @@ function MessageBubble({ message }: { message: ChatMessage }) {
       </div>
       <div className={`max-w-[80%] ${isUser ? 'items-end' : 'items-start'} flex flex-col`}>
         <div className={`px-4 py-3 rounded-2xl ${isUser
-          ? 'bg-brand-500/20 border border-brand-500/25 rounded-tr-sm text-white'
+          ? 'bg-brand-500/20 border border-brand-500/25 rounded-tr-sm'
           : 'bg-surface-900 border border-white/[0.07] rounded-tl-sm'
         }`}>
           {isUser ? (
-            <p className="text-sm leading-relaxed whitespace-pre-wrap">{message.content}</p>
+            <p className="text-white text-sm leading-relaxed whitespace-pre-wrap">{message.content}</p>
           ) : (
-            <div className="prose-ai text-sm">
-              <ReactMarkdown remarkPlugins={[remarkGfm]}>{message.content}</ReactMarkdown>
+            <div className="text-sm">
+              <ReactMarkdown
+                remarkPlugins={[remarkGfm]}
+                components={markdownComponents}
+              >
+                {message.content}
+              </ReactMarkdown>
             </div>
           )}
         </div>
