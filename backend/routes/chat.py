@@ -47,6 +47,98 @@ def delete_session(session_id):
     get_supabase().table('chat_sessions').delete().eq('id', session_id).eq('user_id', g.user_id).execute()
     return jsonify({'message': 'Deleted'})
 
+
+def build_user_context(supabase, user_id: str) -> str:
+    """Fetch user's roadmaps, tasks, and recent chat history to give Bob full context."""
+    context = "\n\n=== STUDENT PROFILE & DATA ===\n"
+
+    roadmaps_data = []
+
+    # ── Roadmaps ──────────────────────────────────
+    try:
+        roadmaps = (supabase.table('roadmaps')
+                    .select('id, goal, difficulty_level, status, progress_percent, time_limit_days, created_at')
+                    .eq('user_id', user_id)
+                    .order('created_at', desc=True)
+                    .limit(10)
+                    .execute())
+
+        roadmaps_data = roadmaps.data or []
+
+        if roadmaps_data:
+            context += "\nStudy Roadmaps:\n"
+            for r in roadmaps_data:
+                context += f"  - Goal: {r['goal']} | Difficulty: {r['difficulty_level']} | Progress: {r['progress_percent']}% | Status: {r['status']} | Duration: {r['time_limit_days']} days\n"
+
+                # Fetch tasks only for active roadmaps
+                if r['status'] == 'active':
+                    try:
+                        tasks = (supabase.table('roadmap_tasks')
+                                 .select('task_title, status, week_number, priority')
+                                 .eq('roadmap_id', r['id'])
+                                 .order('week_number')
+                                 .limit(15)
+                                 .execute())
+                        if tasks.data:
+                            completed = [t for t in tasks.data if t['status'] == 'completed']
+                            in_progress = [t for t in tasks.data if t['status'] == 'in_progress']
+                            pending = [t for t in tasks.data if t['status'] == 'pending']
+                            context += f"    Tasks: {len(completed)} completed, {len(in_progress)} in progress, {len(pending)} pending\n"
+                            if in_progress:
+                                context += f"    Currently working on: {', '.join(t['task_title'] for t in in_progress[:3])}\n"
+                            if pending:
+                                context += f"    Next up: {', '.join(t['task_title'] for t in pending[:3])}\n"
+                    except Exception as e:
+                        print(f"Error fetching tasks for roadmap {r['id']}: {e}")
+        else:
+            context += "\nNo roadmaps created yet.\n"
+
+    except Exception as e:
+        print(f"Error fetching roadmaps: {e}")
+
+    # ── Learning stats (use already-fetched roadmaps_data, no extra DB call) ──
+    try:
+        if roadmaps_data:
+            completed_roadmaps = [r for r in roadmaps_data if r['status'] == 'completed']
+            avg_progress = sum(r['progress_percent'] for r in roadmaps_data) / len(roadmaps_data)
+
+            context += f"\nLearning Stats:\n"
+            context += f"  - Total roadmaps: {len(roadmaps_data)}\n"
+            context += f"  - Completed roadmaps: {len(completed_roadmaps)}\n"
+            context += f"  - Average progress: {avg_progress:.0f}%\n"
+
+            if avg_progress < 40:
+                context += "  - Learning pattern: Tends to fall behind, needs encouragement and smaller steps\n"
+            elif avg_progress > 80:
+                context += "  - Learning pattern: Highly consistent and motivated learner\n"
+            else:
+                context += "  - Learning pattern: Moderate pace, balanced approach\n"
+    except Exception as e:
+        print(f"Error computing stats: {e}")
+
+    # ── Recent chat session titles ────────────────
+    try:
+        recent_sessions = (supabase.table('chat_sessions')
+                           .select('title')
+                           .eq('user_id', user_id)
+                           .neq('title', 'New Chat')
+                           .order('updated_at', desc=True)
+                           .limit(5)
+                           .execute())
+
+        if recent_sessions.data:
+            context += "\nRecent Chat Topics:\n"
+            for s in recent_sessions.data:
+                context += f"  - {s['title']}\n"
+    except Exception as e:
+        print(f"Error fetching chat sessions: {e}")
+
+    context += "\n=== END STUDENT PROFILE ===\n"
+    context += "Use this data to give personalized responses. If asked about roadmaps, tasks, or progress, refer to the data above. Be specific and encouraging.\n"
+
+    return context
+
+
 @chat_bp.post('/sessions/<session_id>/message')
 @require_auth
 def send_message(session_id):
@@ -60,34 +152,68 @@ def send_message(session_id):
     if not session.data:
         return jsonify({'error': 'Session not found'}), 404
 
-    supabase.table('chat_messages').insert({'session_id': session_id, 'role': 'user', 'content': user_message}).execute()
+    supabase.table('chat_messages').insert({
+        'session_id': session_id,
+        'role': 'user',
+        'content': user_message
+    }).execute()
 
     history = supabase.table('chat_messages').select('role, content').eq('session_id', session_id).order('created_at', desc=True).limit(20).execute()
 
-    messages = [{'role': 'system', 'content': TUTOR_SYSTEM_PROMPT}]
-    for msg in reversed(history.data):
-        messages.append({'role': 'assistant' if msg['role'] == 'assistant' else 'user', 'content': msg['content']})
+    # Build enriched system prompt with user context
+    user_context = build_user_context(supabase, g.user_id)
+    enriched_system = TUTOR_SYSTEM_PROMPT + user_context
+
+    # Build messages — merge system prompt into first user message (Gemma compatibility)
+    messages = []
+    history_list = list(reversed(history.data or []))
+
+    for i, msg in enumerate(history_list):
+        role = 'assistant' if msg['role'] == 'assistant' else 'user'
+        content = msg['content']
+        if i == 0 and role == 'user':
+            content = f"{enriched_system}\n\n{content}"
+        messages.append({'role': role, 'content': content})
 
     def generate():
         full_response = ''
         try:
             response = chat_completion(messages, stream=True)
-            for line in response.iter_lines():
-                if line:
-                    line = line.decode('utf-8')
+            print(f"Streaming from model, status: {response.status_code}")
+
+            buffer = ''
+            for chunk in response.iter_content(chunk_size=None):
+                if not chunk:
+                    continue
+                buffer += chunk.decode('utf-8', errors='replace')
+                while '\n' in buffer:
+                    line, buffer = buffer.split('\n', 1)
+                    line = line.strip()
+                    if not line:
+                        continue
                     if line.startswith('data: '):
                         line = line[6:]
                     if line == '[DONE]':
                         break
                     try:
-                        chunk = json.loads(line)
-                        delta = chunk['choices'][0]['delta'].get('content', '')
+                        chunk_data = json.loads(line)
+                        if 'error' in chunk_data:
+                            print(f"Stream error: {chunk_data['error']}")
+                            yield f"data: {json.dumps({'error': str(chunk_data['error'])})}\n\n"
+                            return
+                        delta = chunk_data.get('choices', [{}])[0].get('delta', {}).get('content', '')
                         if delta:
                             full_response += delta
                             yield f"data: {json.dumps({'delta': delta})}\n\n"
-                    except:
+                    except (json.JSONDecodeError, KeyError, IndexError):
                         continue
 
+        except Exception as e:
+            print(f"Stream error: {e}")
+            yield f"data: {json.dumps({'error': str(e)})}\n\n"
+            return
+
+        if full_response:
             supabase.table('chat_messages').insert({
                 'session_id': session_id,
                 'role': 'assistant',
@@ -95,12 +221,18 @@ def send_message(session_id):
             }).execute()
 
             if session.data['title'] == 'New Chat' and len(user_message) > 5:
-                supabase.table('chat_sessions').update({'title': user_message[:60]}).eq('id', session_id).execute()
+                supabase.table('chat_sessions').update(
+                    {'title': user_message[:60]}
+                ).eq('id', session_id).execute()
 
-            yield f"data: {json.dumps({'done': True})}\n\n"
-        except Exception as e:
-            print("OpenRouter error:", str(e))
-            yield f"data: {json.dumps({'error': str(e)})}\n\n"
+        yield f"data: {json.dumps({'done': True})}\n\n"
 
-    return Response(stream_with_context(generate()), mimetype='text/event-stream',
-                    headers={'Cache-Control': 'no-cache', 'X-Accel-Buffering': 'no'})
+    return Response(
+        stream_with_context(generate()),
+        mimetype='text/event-stream',
+        headers={
+            'Cache-Control': 'no-cache',
+            'X-Accel-Buffering': 'no',
+            'Access-Control-Allow-Origin': '*',
+        }
+    )
