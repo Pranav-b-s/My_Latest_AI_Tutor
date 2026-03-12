@@ -1,0 +1,73 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  --brand: #3d54fb;
+  --brand-light: #6482ff;
+  --surface-dark: #0d0f1e;
+  --surface-card: #141728;
+  --surface-border: rgba(255,255,255,0.08);
+}
+
+@layer base {
+  * { box-sizing: border-box; }
+
+  ::-webkit-scrollbar { width: 6px; height: 6px; }
+  ::-webkit-scrollbar-track { background: transparent; }
+  ::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.15); border-radius: 3px; }
+  ::-webkit-scrollbar-thumb:hover { background: rgba(255,255,255,0.25); }
+
+  ::selection { background: rgba(61,84,251,0.35); }
+}
+
+@layer components {
+  .card {
+    @apply bg-surface-900 border border-white/[0.07] rounded-2xl;
+  }
+
+  .btn-primary {
+    @apply bg-brand-500 hover:bg-brand-600 text-white font-medium px-5 py-2.5 rounded-xl
+           transition-all duration-200 active:scale-[0.97] disabled:opacity-50 disabled:cursor-not-allowed;
+  }
+
+  .btn-ghost {
+    @apply hover:bg-white/[0.06] text-white/70 hover:text-white font-medium px-4 py-2 rounded-xl
+           transition-all duration-200 active:scale-[0.97];
+  }
+
+  .input {
+    @apply w-full bg-white/[0.05] border border-white/[0.1] rounded-xl px-4 py-3 text-white
+           placeholder:text-white/30 focus:outline-none focus:ring-2 focus:ring-brand-500/50
+           focus:border-brand-500/50 transition-all duration-200;
+  }
+
+  .badge {
+    @apply inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium;
+  }
+}
+
+/* Prose styles for AI responses */
+.prose-ai {
+  @apply text-white/85 leading-relaxed;
+}
+.prose-ai h1, .prose-ai h2, .prose-ai h3 {
+  @apply text-white font-semibold mt-4 mb-2;
+}
+.prose-ai p { @apply mb-3; }
+.prose-ai ul, .prose-ai ol { @apply mb-3 pl-5 space-y-1; }
+.prose-ai li { @apply list-disc; }
+.prose-ai ol li { @apply list-decimal; }
+.prose-ai code {
+  @apply bg-white/10 px-1.5 py-0.5 rounded text-sm font-mono text-brand-300;
+}
+.prose-ai pre {
+  @apply bg-black/40 border border-white/10 rounded-xl p-4 overflow-x-auto my-3;
+}
+.prose-ai pre code { @apply bg-transparent p-0; }
+.prose-ai strong { @apply text-white font-semibold; }
+.prose-ai blockquote {
+  @apply border-l-2 border-brand-500 pl-4 italic text-white/60 my-3;
+}
+.prose-ai a { @apply text-brand-400 underline; }
+.prose-ai hr { @apply border-white/10 my-4; }

@@ -1,0 +1,7 @@
+{
+  "/roadmap/new/page": "app/roadmap/new/page.js",
+  "/chat/page": "app/chat/page.js",
+  "/chat/[sessionId]/page": "app/chat/[sessionId]/page.js",
+  "/dashboard/page": "app/dashboard/page.js",
+  "/roadmap/page": "app/roadmap/page.js"
+}
