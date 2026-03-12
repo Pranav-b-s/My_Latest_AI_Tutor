@@ -67,10 +67,23 @@ def google_login():
         }
     })
 
+# @auth_bp.get('/me')
+# @require_auth
+# def get_me():
+#     result = get_supabase().table('users').select('*').eq('id', g.user_id).single().execute()
+#     if not result.data:
+#         return jsonify({'error': 'User not found'}), 404
+#     return jsonify({'user': result.data})
+
+
+
+
 @auth_bp.get('/me')
 @require_auth
 def get_me():
+    print("Looking for user_id:", g.user_id)
     result = get_supabase().table('users').select('*').eq('id', g.user_id).single().execute()
+    print("Result:", result.data)
     if not result.data:
         return jsonify({'error': 'User not found'}), 404
     return jsonify({'user': result.data})
