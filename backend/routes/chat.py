@@ -236,3 +236,8 @@ def send_message(session_id):
             'Access-Control-Allow-Origin': '*',
         }
     )
+
+#################################
+
+
+###################################
