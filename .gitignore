@@ -43,3 +43,5 @@ Thumbs.db
 .idea/
 *.swp
 *.swo
+frontend/.next/static/chunks/app/roadmap/page.js
+frontend/.next/static/chunks/app/roadmap/page.js

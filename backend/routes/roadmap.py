@@ -65,14 +65,12 @@ def generate_roadmap():
                      .limit(5)
                      .execute())
 
-    # Fetch completion stats per past roadmap
     past_context = ''
     if past_roadmaps.data:
         past_context = '\n\nUser Learning History (use this to personalize):\n'
         for r in past_roadmaps.data:
             past_context += f"- Goal: {r['goal']} | Difficulty: {r['difficulty_level']} | Progress: {r['progress_percent']}% | Status: {r['status']} | Duration: {r['time_limit_days']} days\n"
 
-        # Analyze patterns
         completed = [r for r in past_roadmaps.data if r['status'] == 'completed']
         avg_progress = sum(r['progress_percent'] for r in past_roadmaps.data) / len(past_roadmaps.data)
         past_context += f"\nUser stats: {len(completed)}/{len(past_roadmaps.data)} roadmaps completed, average progress: {avg_progress:.0f}%"
@@ -108,6 +106,10 @@ Respond with ONLY valid JSON, no markdown, no backticks."""
 
         if 'error' in result:
             return jsonify({'error': result['error']['message']}), 500
+
+        finish_reason = result['choices'][0].get('finish_reason')
+        if finish_reason == 'length':
+            return jsonify({'error': 'AI response was truncated. Please try again.'}), 500
 
         raw = result['choices'][0]['message']['content'].strip()
         if raw.startswith('```'):
@@ -304,14 +306,11 @@ Rules:
         updated_tasks = ai_data.get('updated_tasks', [])
         new_difficulty = ai_data.get('difficulty')
 
-        # Update difficulty in DB if AI changed it
         if new_difficulty in ('beginner', 'intermediate', 'advanced'):
             supabase.table('roadmaps').update(
                 {'difficulty_level': new_difficulty}
             ).eq('id', roadmap_id).execute()
-            print(f"Difficulty updated to: {new_difficulty}")
 
-        # Apply task updates to DB
         if updated_tasks:
             for task in updated_tasks:
                 task_id = task.get('id')
@@ -353,3 +352,270 @@ Rules:
         'updated_tasks': fresh_tasks.data or [],
         'difficulty': new_difficulty or roadmap.data['difficulty_level']
     })
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# QUIZ: Generate questions when a task is completed
+# POST /api/roadmap/tasks/<task_id>/quiz
+# Returns a quiz with 3-5 questions based on the completed task.
+# The quiz_id is stored in task_quizzes table for answer submission.
+# ─────────────────────────────────────────────────────────────────────────────
+@roadmap_bp.post('/tasks/<task_id>/quiz')
+@require_auth
+def generate_task_quiz(task_id):
+    supabase = get_supabase()
+
+    # Verify task belongs to user and is completed
+    task = (supabase.table('roadmap_tasks')
+            .select('*, roadmaps!inner(user_id, goal, difficulty_level)')
+            .eq('id', task_id)
+            .single()
+            .execute())
+
+    if not task.data or task.data['roadmaps']['user_id'] != g.user_id:
+        return jsonify({'error': 'Task not found'}), 404
+
+    if task.data['status'] != 'completed':
+        return jsonify({'error': 'Quiz is only available for completed tasks'}), 400
+
+    # Check if a quiz already exists for this task
+    existing_quiz = (supabase.table('task_quizzes')
+                     .select('*')
+                     .eq('task_id', task_id)
+                     .order('created_at', desc=True)
+                     .limit(1)
+                     .execute())
+
+    if existing_quiz.data:
+        return jsonify({'quiz': existing_quiz.data[0]}), 200
+
+    # Build prompt to generate quiz questions
+    task_data = task.data
+    roadmap_goal = task_data['roadmaps']['goal']
+    difficulty = task_data['roadmaps']['difficulty_level']
+
+    prompt = f"""You are an expert educator. A student just completed this learning task:
+
+Task: {task_data['task_title']}
+Description: {task_data.get('description', '')}
+Part of roadmap goal: {roadmap_goal}
+Difficulty level: {difficulty}
+Resources used: {', '.join(task_data.get('resources', [])) or 'None listed'}
+
+Generate a quiz to evaluate how well the student has understood this task.
+Create 4 questions: a mix of multiple-choice and short-answer.
+
+Respond with ONLY valid JSON, no markdown, no backticks:
+{{
+  "quiz_title": "Short title for this quiz",
+  "summary": "One sentence on what this quiz tests",
+  "questions": [
+    {{
+      "id": 1,
+      "type": "multiple_choice",
+      "question": "Question text here?",
+      "options": ["Option A", "Option B", "Option C", "Option D"],
+      "correct_answer": "Option A",
+      "explanation": "Why this is correct"
+    }},
+    {{
+      "id": 2,
+      "type": "short_answer",
+      "question": "Question text here?",
+      "correct_answer": "Expected answer or key points",
+      "explanation": "What a good answer should cover"
+    }}
+  ]
+}}
+
+Rules:
+- Use 2-3 multiple_choice and 1-2 short_answer questions
+- Questions must directly test understanding of the task content
+- Multiple choice options must be clearly distinct
+- correct_answer for multiple_choice must exactly match one of the options
+- Keep language appropriate for {difficulty} level"""
+
+    try:
+        response = chat_completion([{'role': 'user', 'content': prompt}])
+        result = response.json()
+        print("Quiz generation response:", result)
+
+        if 'error' in result:
+            return jsonify({'error': result['error']['message']}), 500
+
+        finish_reason = result['choices'][0].get('finish_reason')
+        if finish_reason == 'length':
+            return jsonify({'error': 'Quiz generation was truncated. Please try again.'}), 500
+
+        raw = result['choices'][0]['message']['content'].strip()
+        if raw.startswith('```'):
+            raw = raw.split('```')[1]
+            if raw.startswith('json'):
+                raw = raw[4:]
+        quiz_data = json.loads(raw.strip())
+
+    except Exception as e:
+        print("Quiz generation error:", str(e))
+        return jsonify({'error': f'Quiz generation failed: {str(e)}'}), 500
+
+    # Store quiz in DB
+    # NOTE: Run this SQL in Supabase before using this feature:
+    #
+    # CREATE TABLE IF NOT EXISTS task_quizzes (
+    #   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    #   task_id UUID REFERENCES roadmap_tasks(id) ON DELETE CASCADE,
+    #   user_id UUID NOT NULL,
+    #   quiz_data JSONB NOT NULL,
+    #   score INTEGER,
+    #   passed BOOLEAN,
+    #   submitted_answers JSONB,
+    #   evaluated_at TIMESTAMPTZ,
+    #   created_at TIMESTAMPTZ DEFAULT now()
+    # );
+    saved_quiz = supabase.table('task_quizzes').insert({
+        'task_id': task_id,
+        'user_id': g.user_id,
+        'quiz_data': quiz_data,
+    }).execute()
+
+    return jsonify({'quiz': saved_quiz.data[0]}), 201
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# QUIZ SUBMIT: Student submits answers → AI evaluates and returns score
+# POST /api/roadmap/quizzes/<quiz_id>/submit
+# Body: { "answers": { "1": "Option A", "2": "My short answer here" } }
+# ─────────────────────────────────────────────────────────────────────────────
+@roadmap_bp.post('/quizzes/<quiz_id>/submit')
+@require_auth
+def submit_quiz(quiz_id):
+    data = request.get_json(silent=True) or {}
+    answers = data.get('answers')  # { "1": "student answer", "2": "..." }
+
+    if not answers or not isinstance(answers, dict):
+        return jsonify({'error': 'answers must be a dict of question_id -> answer'}), 400
+
+    supabase = get_supabase()
+
+    quiz_row = (supabase.table('task_quizzes')
+                .select('*')
+                .eq('id', quiz_id)
+                .eq('user_id', g.user_id)
+                .single()
+                .execute())
+
+    if not quiz_row.data:
+        return jsonify({'error': 'Quiz not found'}), 404
+
+    if quiz_row.data.get('score') is not None:
+        # Already submitted — return previous result
+        return jsonify({
+            'already_evaluated': True,
+            'score': quiz_row.data['score'],
+            'passed': quiz_row.data['passed'],
+            'evaluation': quiz_row.data.get('submitted_answers', {}),
+        }), 200
+
+    quiz_data = quiz_row.data['quiz_data']
+    questions = quiz_data.get('questions', [])
+
+    # Build evaluation prompt
+    qa_pairs = []
+    for q in questions:
+        qid = str(q['id'])
+        student_ans = answers.get(qid, '(no answer)')
+        qa_pairs.append(
+            f"Q{qid} [{q['type']}]: {q['question']}\n"
+            f"  Expected: {q['correct_answer']}\n"
+            f"  Student answered: {student_ans}"
+        )
+
+    eval_prompt = f"""You are an expert educator evaluating a student's quiz answers.
+
+Quiz topic: {quiz_data.get('quiz_title', '')}
+Summary: {quiz_data.get('summary', '')}
+
+Questions, expected answers, and student responses:
+{chr(10).join(qa_pairs)}
+
+Evaluate each answer carefully:
+- For multiple_choice: exact match only (case-insensitive)
+- For short_answer: check if the student covered the key concepts, allow partial credit
+
+Respond with ONLY valid JSON, no markdown, no backticks:
+{{
+  "total_questions": {len(questions)},
+  "score": 85,
+  "passed": true,
+  "feedback_summary": "2-3 sentences summarising overall performance",
+  "encouragement": "One motivational sentence based on their score",
+  "question_results": [
+    {{
+      "question_id": 1,
+      "question": "The question text",
+      "student_answer": "What the student wrote",
+      "correct_answer": "The expected answer",
+      "is_correct": true,
+      "partial_credit": false,
+      "marks_awarded": 25,
+      "marks_total": 25,
+      "feedback": "Specific feedback on this answer"
+    }}
+  ],
+  "weak_areas": ["Topic or concept the student struggled with"],
+  "strong_areas": ["Topic or concept the student did well on"],
+  "recommended_review": "Specific suggestion if score < 70, else empty string"
+}}
+
+Rules:
+- score is 0-100 (percentage of marks_awarded / marks_total * 100)
+- passed is true if score >= 70
+- Each question is worth equal marks (100 / number_of_questions)
+- partial_credit is true for short_answer questions that partially cover the answer
+- partial_credit questions get 50% marks
+- Be encouraging but honest"""
+
+    try:
+        response = chat_completion([{'role': 'user', 'content': eval_prompt}])
+        result = response.json()
+        print("Quiz evaluation response:", result)
+
+        if 'error' in result:
+            return jsonify({'error': result['error']['message']}), 500
+
+        raw = result['choices'][0]['message']['content'].strip()
+        if raw.startswith('```'):
+            raw = raw.split('```')[1]
+            if raw.startswith('json'):
+                raw = raw[4:]
+        evaluation = json.loads(raw.strip())
+
+    except Exception as e:
+        print("Quiz evaluation error:", str(e))
+        return jsonify({'error': f'Evaluation failed: {str(e)}'}), 500
+
+    score = evaluation.get('score', 0)
+    passed = evaluation.get('passed', score >= 70)
+
+    # Save evaluation results back to DB
+    supabase.table('task_quizzes').update({
+        'score': score,
+        'passed': passed,
+        'submitted_answers': evaluation,
+        'evaluated_at': datetime.utcnow().isoformat(),
+    }).eq('id', quiz_id).execute()
+
+    # If student failed, add a recommendation note to the task
+    if not passed:
+        task_id = quiz_row.data['task_id']
+        review_note = evaluation.get('recommended_review', '')
+        if review_note:
+            supabase.table('roadmap_tasks').update({
+                'note': f"Quiz score: {score}% — Review recommended: {review_note}"
+            }).eq('id', task_id).execute()
+
+    return jsonify({
+        'score': score,
+        'passed': passed,
+        'evaluation': evaluation,
+    }), 200

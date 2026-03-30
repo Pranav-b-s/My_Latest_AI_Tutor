@@ -236,13 +236,24 @@ export default function ChatPage() {
       // Auto-start listening with slight delay
       setTimeout(()=>startListeningRef.current?.(), 1200);
     } else {
-      // First load — create new session
+      // First load — create new session and show Bob's greeting
       (async()=>{
         setCreating(true);
         try{
           const{session}=await chatApi.createSession({title:'New Chat'});
           setSessionId(session.id);
           sessionStorage.setItem(SESSION_KEY, session.id);
+          // Show Bob's greeting immediately
+          const greeting: Message = {
+            id: 'bob-greeting',
+            role: 'assistant',
+            content: "Hey there! I'm Bob, your personal AI tutor. Whether you want to explore a new topic, get unstuck on something tricky, or just ask a question, I'm here for it. What would you like to learn today?",
+            created_at: new Date().toISOString(),
+          };
+          setMessages([greeting]);
+          sessionStorage.setItem(MESSAGES_KEY, JSON.stringify([greeting]));
+          // Speak the greeting after a short delay
+          setTimeout(()=>speak(greeting.content), 800);
         }catch(e){console.error(e);}
         finally{setCreating(false);}
       })();
@@ -537,7 +548,7 @@ export default function ChatPage() {
 
         {/* ── Avatar Panel ── */}
         <div style={{width:340,flexShrink:0,display:'flex',flexDirection:'column',alignItems:'center',borderRight:'1px solid rgba(255,255,255,0.08)',background:'rgba(0,0,0,0.25)',backdropFilter:'blur(20px)',padding:'24px 16px',position:'relative'}}>
-          <div style={{fontSize:13,fontWeight:600,letterSpacing:2,color:'#a78bfa',marginBottom:12,textTransform:'uppercase'}}>AI Tutor</div>
+          <div style={{fontSize:13,fontWeight:600,letterSpacing:2,color:'#a78bfa',marginBottom:12,textTransform:'uppercase'}}>Bob</div>
 
           <div style={{width:280,height:320,borderRadius:24,overflow:'hidden',border:'1px solid rgba(167,139,250,0.3)',boxShadow:'0 0 40px rgba(167,139,250,0.2)',position:'relative',background:'radial-gradient(ellipse at center,#1e1b4b 0%,#0f0c29 100%)'}}>
             {creating
@@ -592,7 +603,7 @@ export default function ChatPage() {
           <div style={{padding:'16px 24px',borderBottom:'1px solid rgba(255,255,255,0.08)',background:'rgba(0,0,0,0.2)',backdropFilter:'blur(10px)',display:'flex',alignItems:'center',gap:12}}>
             <div style={{width:36,height:36,borderRadius:10,background:'rgba(167,139,250,0.2)',border:'1px solid rgba(167,139,250,0.3)',display:'flex',alignItems:'center',justifyContent:'center',fontSize:18}}>🧑‍🏫</div>
             <div>
-              <div style={{fontWeight:700,fontSize:15}}>AI Tutor Chat</div>
+              <div style={{fontWeight:700,fontSize:15}}>Chat with Bob</div>
               <div style={{fontSize:12,color:'rgba(255,255,255,0.4)'}}>{sessionId?'Session active — Bob is always listening':'Initialising…'}</div>
             </div>
           </div>

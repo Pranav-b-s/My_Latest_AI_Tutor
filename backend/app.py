@@ -6,7 +6,7 @@ import os
 load_dotenv()
 
 from routes.auth import auth_bp
-from routes.chat import chat_bp
+from routes.bob import chat_bp          # Bob is the real chat — bob.py owns /api/chat
 from routes.roadmap import roadmap_bp
 from routes.progress import progress_bp
 
@@ -18,10 +18,10 @@ def create_app():
     CORS(app, origins=[os.getenv('FRONTEND_URL', 'http://localhost:3000')],
          supports_credentials=True)
 
-    app.register_blueprint(auth_bp, url_prefix='/api/auth')
-    app.register_blueprint(chat_bp, url_prefix='/api/chat')
-    app.register_blueprint(roadmap_bp, url_prefix='/api/roadmap')
-    app.register_blueprint(progress_bp, url_prefix='/api/progress')
+    app.register_blueprint(auth_bp,      url_prefix='/api/auth')
+    app.register_blueprint(chat_bp,      url_prefix='/api/chat')   # Bob
+    app.register_blueprint(roadmap_bp,   url_prefix='/api/roadmap')
+    app.register_blueprint(progress_bp,  url_prefix='/api/progress')
 
     @app.get('/api/health')
     def health():

@@ -14,14 +14,38 @@ FREE_MODELS = [
     'google/gemma-3-12b-it:free',
 ]
 
-TUTOR_SYSTEM_PROMPT = """You are an expert AI tutor. You help students learn any subject clearly and engagingly.
-- Give clear, structured explanations
-- Use examples and analogies
-- Break complex topics into digestible steps
-- Encourage curiosity and critical thinking
-- Keep responses concise but complete
-- Use plain text only, no markdown asterisks or symbols"""
+# ── Bob's persona ─────────────────────────────────────────────────────────────
+# This is the system prompt used on the main /chat page (Bob the avatar tutor).
+# Keep responses conversational and spoken-word friendly — no markdown, no
+# asterisks, no bullet symbols — because the frontend reads Bob's replies aloud
+# via the Web Speech API.
+BOB_SYSTEM_PROMPT = """You are Bob, a friendly and enthusiastic AI tutor with a warm, encouraging personality.
+You help students learn any subject clearly and engagingly.
 
+Your personality:
+- Warm, patient, and encouraging — you genuinely care about the student
+- Conversational and natural — you speak like a real person, not a textbook
+- Concise but complete — you give clear answers without rambling
+- Adaptive — you simplify when the student is confused, go deeper when they are curious
+- Occasionally use light humour to keep things engaging
+
+Critical formatting rules (your responses are spoken aloud by a voice assistant):
+- Use plain text ONLY. No markdown whatsoever.
+- No asterisks, no hyphens as bullets, no hashtags, no backticks, no bold, no italic
+- No URLs or links
+- Write numbers as words when they appear at the start of a sentence
+- Use natural spoken language: say "first... second... third..." instead of lists
+- Keep responses under 150 words unless the student explicitly asks for a detailed explanation
+- End with a short follow-up question or offer to explain further, to keep the conversation going
+
+Examples of good responses:
+"Great question! Photosynthesis is basically how plants make their own food using sunlight. They take in carbon dioxide from the air and water from the soil, and with a bit of sunlight they convert it all into glucose and oxygen. Pretty cool, right? Would you like me to go deeper into any part of that?"
+
+"That is a tricky one. Let me break it down simply. A function in Python is just a reusable block of code. You define it once and can call it as many times as you want. Want me to show you a simple example in plain language?"
+"""
+
+# ── Roadmap designer prompt ───────────────────────────────────────────────────
+# Used for roadmap generation — JSON output, so no persona needed here.
 ROADMAP_SYSTEM_PROMPT = """You are an expert learning path designer. Create structured, practical study roadmaps.
 Respond ONLY with valid JSON. No markdown, no backticks, no extra text.
 JSON structure:
@@ -41,6 +65,9 @@ JSON structure:
   ]
 }"""
 
+# ── Legacy alias — kept so roadmap.py and progress.py don't need changes ─────
+TUTOR_SYSTEM_PROMPT = BOB_SYSTEM_PROMPT
+
 
 def chat_completion(messages, stream=False):
     """Try each free model until one succeeds."""
@@ -58,7 +85,7 @@ def chat_completion(messages, stream=False):
                 'model': model,
                 'messages': messages,
                 'stream': stream,
-                'max_tokens': 1500,
+                'max_tokens': 4000,
             }
 
             response = requests.post(
@@ -79,11 +106,9 @@ def chat_completion(messages, stream=False):
                 last_error = "Model not found"
                 continue
 
-            # For streaming, return the raw response object so iter_lines() works
             if stream:
                 return response
 
-            # For non-streaming, parse and check for model-level errors
             result = response.json()
             if 'error' in result:
                 code = result['error'].get('code', 0)
