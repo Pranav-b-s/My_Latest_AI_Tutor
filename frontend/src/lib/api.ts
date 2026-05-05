@@ -13,7 +13,13 @@ async function apiFetch<T>(path: string, options: RequestInit = {}): Promise<T> 
   };
   if (token) headers['Authorization'] = `Bearer ${token}`;
 
-  const res = await fetch(`${API_URL}${path}`, { ...options, headers });
+  const url = `${API_URL}${path}`;
+  let res: Response;
+  try {
+    res = await fetch(url, { ...options, headers });
+  } catch (error: any) {
+    throw new Error(`Network request failed for ${url}: ${error?.message || 'unknown error'}`);
+  }
 
   if (res.status === 401) {
     if (typeof window !== 'undefined') {

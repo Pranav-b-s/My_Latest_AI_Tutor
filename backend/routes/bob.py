@@ -53,13 +53,21 @@ def list_sessions():
 @chat_bp.post('/sessions')
 @require_auth
 def create_session():
-    data = request.get_json(silent=True) or {}
-    result = get_supabase().table('chat_sessions').insert({
-        'user_id': g.user_id,
-        'title': data.get('title', 'New Chat'),
-        'subject': data.get('subject'),
-    }).execute()
-    return jsonify({'session': result.data[0]}), 201
+    try:
+        data = request.get_json(silent=True) or {}
+        print(f"Creating session for user_id: {g.user_id}")
+        result = get_supabase().table('chat_sessions').insert({
+            'user_id': g.user_id,
+            'title': data.get('title', 'New Chat'),
+            'subject': data.get('subject'),
+        }).execute()
+        print(f"Session created: {result.data[0]}")
+        return jsonify({'session': result.data[0]}), 201
+    except Exception as e:
+        print(f"Error creating session: {e}")
+        import traceback
+        traceback.print_exc()
+        return jsonify({'error': 'Failed to create session'}), 500
 
 
 @chat_bp.get('/sessions/<session_id>')
@@ -108,7 +116,7 @@ def build_student_context(supabase, user_id: str) -> str:
                     .select('id, goal, difficulty_level, status, progress_percent, time_limit_days')
                     .eq('user_id', user_id)
                     .order('created_at', desc=True)
-                    .limit(10).execute())
+                    .limit(50).execute())
         roadmaps_data = roadmaps.data or []
 
         if roadmaps_data:
@@ -265,5 +273,6 @@ def send_message(session_id):
             'Cache-Control': 'no-cache',
             'X-Accel-Buffering': 'no',
             'Access-Control-Allow-Origin': '*',
+            'Access-Control-Allow-Headers': 'Authorization,Content-Type',
         }
     )

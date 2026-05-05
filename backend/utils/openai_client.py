@@ -2,6 +2,7 @@ import requests
 import os
 
 OPENROUTER_API_KEY = os.getenv('OPENROUTER_API_KEY')
+OPENROUTER_MODEL = os.getenv('OPENROUTER_MODEL', 'mistralai/mistral-small-3.1-24b-instruct:free')
 OPENROUTER_URL = 'https://openrouter.ai/api/v1/chat/completions'
 
 FREE_MODELS = [
@@ -70,7 +71,7 @@ TUTOR_SYSTEM_PROMPT = BOB_SYSTEM_PROMPT
 
 
 def chat_completion(messages, stream=False):
-    """Try each free model until one succeeds."""
+    """Use the specified model from env, fallback to trying free models."""
     headers = {
         'Authorization': f'Bearer {OPENROUTER_API_KEY}',
         'Content-Type': 'application/json',
@@ -78,6 +79,39 @@ def chat_completion(messages, stream=False):
         'X-Title': 'AI Tutor',
     }
 
+    # First try the specified model from environment
+    if OPENROUTER_MODEL:
+        try:
+            payload = {
+                'model': OPENROUTER_MODEL.strip(),  # Remove any leading/trailing spaces
+                'messages': messages,
+                'stream': stream,
+                'max_tokens': 4000,
+            }
+
+            response = requests.post(
+                OPENROUTER_URL,
+                headers=headers,
+                json=payload,
+                stream=stream,
+                timeout=60,
+            )
+
+            if response.status_code in (200, 201):
+                if stream:
+                    return response
+                result = response.json()
+                if 'error' not in result:
+                    return response
+                print(f"Specified model {OPENROUTER_MODEL} returned error: {result.get('error', {}).get('message', 'Unknown error')}")
+            else:
+                print(f"Specified model {OPENROUTER_MODEL} failed with status {response.status_code}")
+
+        except Exception as e:
+            print(f"Specified model {OPENROUTER_MODEL} failed: {str(e)}")
+
+    # Fallback to trying free models
+    print("Falling back to free models...")
     last_error = None
     for model in FREE_MODELS:
         try:
